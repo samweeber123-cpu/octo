@@ -243,7 +243,7 @@ async fn a_song_no_source_had_is_not_found_with_the_reason() {
     assert_eq!(job.detail.as_deref(), Some("Nobody on Soulseek had it."));
 }
 
-#[tokio::test]/// A song whose row never leaves Queued (dropped on the way to the download worker) is started
+/// A song whose row never leaves Queued (dropped on the way to the download worker) is started
 /// again once the wait is over, and after three tries it says so instead of sitting for twelve hours.
 #[tokio::test]
 async fn a_song_whose_download_never_left_the_queue_is_started_again_then_not_found() {
@@ -308,6 +308,7 @@ async fn a_download_that_is_moving_is_never_started_again() {
     assert_eq!(job.attempts, 1);
 }
 
+#[tokio::test]
 async fn a_hand_off_to_lidarr_is_followed_without_holding_the_next_song_back() {
     let rig = rig_with(
         Arc::new(|_| None),
