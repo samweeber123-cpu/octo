@@ -247,10 +247,7 @@ async fn a_song_no_source_had_is_not_found_with_the_reason() {
 /// again once the wait is over, and after three tries it says so instead of sitting for twelve hours.
 #[tokio::test]
 async fn a_song_whose_download_never_left_the_queue_is_started_again_then_not_found() {
-    let rig = rig_with(
-        Arc::new(|_| None),
-        Arc::new(|_| Some(AcquisitionState::Queued)),
-    );
+    let rig = rig_with(Arc::new(|_| None), Arc::new(|_| Some(AcquisitionState::Queued)));
     rig.add(&["a"]);
     rig.tick().await;
     assert_eq!(
@@ -287,7 +284,10 @@ async fn a_song_whose_download_never_left_the_queue_is_started_again_then_not_fo
             rig.tick().await;
         } else {
             assert_eq!(job.state, import_track_states::NOT_FOUND);
-            assert_eq!(job.detail.as_deref(), Some("The download never started after three tries."));
+            assert_eq!(
+                job.detail.as_deref(),
+                Some("The download never started after three tries.")
+            );
         }
     }
 }
