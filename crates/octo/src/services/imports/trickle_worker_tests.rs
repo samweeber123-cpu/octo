@@ -243,7 +243,71 @@ async fn a_song_no_source_had_is_not_found_with_the_reason() {
     assert_eq!(job.detail.as_deref(), Some("Nobody on Soulseek had it."));
 }
 
+#[tokio::test]/// A song whose row never leaves Queued (dropped on the way to the download worker) is started
+/// again once the wait is over, and after three tries it says so instead of sitting for twelve hours.
 #[tokio::test]
+async fn a_song_whose_download_never_left_the_queue_is_started_again_then_not_found() {
+    let rig = rig_with(
+        Arc::new(|_| None),
+        Arc::new(|_| Some(AcquisitionState::Queued)),
+    );
+    rig.add(&["a"]);
+    rig.tick().await;
+    assert_eq!(
+        rig.queue.get("alice", "a").expect("a").state,
+        import_track_states::DOWNLOADING
+    );
+
+    for attempt in 1..=TrickleWorker::MAX_ATTEMPTS {
+        // The row was last touched when the song started; nothing has moved it since.
+        let touched = *rig.now.lock();
+        rig.rows.lock().get_mut("soulseek:a").expect("row").updated_at = touched;
+
+        // Within the wait: left alone.
+        rig.advance(TrickleWorker::NEVER_STARTED_AFTER - TimeDelta::minutes(1));
+        rig.tick().await;
+        assert_eq!(
+            rig.queue.get("alice", "a").expect("a").state,
+            import_track_states::DOWNLOADING,
+            "attempt {attempt}: still inside the wait"
+        );
+
+        // Past the wait: started again, or not found on the last try.
+        rig.advance(TimeDelta::minutes(2));
+        rig.tick().await;
+        let job = rig.queue.get("alice", "a").expect("a");
+        if attempt < TrickleWorker::MAX_ATTEMPTS {
+            assert!(
+                job.state == import_track_states::QUEUED || job.state == import_track_states::DOWNLOADING,
+                "attempt {attempt}: {}",
+                job.state
+            );
+            // Let the pacing allow the next start.
+            rig.advance(TimeDelta::minutes(10));
+            rig.tick().await;
+        } else {
+            assert_eq!(job.state, import_track_states::NOT_FOUND);
+            assert_eq!(job.detail.as_deref(), Some("The download never started after three tries."));
+        }
+    }
+}
+
+/// A row that is searching or downloading is never treated as dropped, however long it takes.
+#[tokio::test]
+async fn a_download_that_is_moving_is_never_started_again() {
+    let rig = rig_with(
+        Arc::new(|_| None),
+        Arc::new(|_| Some(AcquisitionState::Searching)),
+    );
+    rig.add(&["a"]);
+    rig.tick().await;
+    rig.advance(TimeDelta::hours(1));
+    rig.tick().await;
+    let job = rig.queue.get("alice", "a").expect("a");
+    assert_eq!(job.state, import_track_states::DOWNLOADING);
+    assert_eq!(job.attempts, 1);
+}
+
 async fn a_hand_off_to_lidarr_is_followed_without_holding_the_next_song_back() {
     let rig = rig_with(
         Arc::new(|_| None),
