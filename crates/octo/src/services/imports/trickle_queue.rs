@@ -331,20 +331,32 @@ impl TrickleQueue {
         self.write(&state);
     }
 
-    /// Gives back the song `take_next` just handed out, while it is still being checked: queued
-    /// again behind the owner's other songs, with these words. With `turn_back` the trickle's
+    /// Gives back the song `take_next` just handed out: queued again behind the owner's other
+    /// songs, with these words. While it is still being checked, with `turn_back` the trickle's
     /// pacing is as it was before, so the next song may start at once (only songs like this one
-    /// wait); without it the turn stays used (every song would wait the same way). Any other
-    /// song is left as it is. For a song that waits on something outside Octo.
+    /// wait); without it the turn stays used (every song would wait the same way). A song whose
+    /// attempt already began (its heart chain sent it back to wait) is put back too: its attempt
+    /// is not counted and its turn stays used, so it is not taken again on the very next tick.
+    /// Any other song is left as it is. For a song that waits on something outside Octo.
     pub fn put_back(&self, owner: &str, key: &str, detail: &str, turn_back: bool) {
         let now = self.now();
         let mut state = self.state.lock();
         let id = key_of(owner, key);
-        if state.checking.as_deref() != Some(id.as_str()) {
+        let checking = state.checking.as_deref() == Some(id.as_str());
+        let started = !checking
+            && state
+                .jobs
+                .get(&id)
+                .is_some_and(|job| job.state == import_track_states::DOWNLOADING);
+        if !checking && !started {
             return;
         }
-        state.checking = None;
-        let restored = state.start_before.take();
+        let restored = if checking {
+            state.checking = None;
+            state.start_before.take()
+        } else {
+            None
+        };
         let Some(job) = state.jobs.get_mut(&id) else {
             return;
         };
@@ -352,7 +364,10 @@ impl TrickleQueue {
         job.detail = Some(detail.to_string());
         job.queued_utc = now;
         job.updated_utc = now;
-        if turn_back {
+        if started {
+            job.attempts = (job.attempts - 1).max(0);
+        }
+        if turn_back && checking {
             state.last_start = restored;
         }
         self.write(&state);

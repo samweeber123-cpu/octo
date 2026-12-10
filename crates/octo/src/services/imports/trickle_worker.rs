@@ -712,6 +712,11 @@ impl TrickleWorker {
         .await;
         if let Err(e) = outcome {
             if let Some(later) = e.downcast_ref::<TrickleCheckLater>() {
+                // Said out loud: a song that waits must never look like one that was dropped.
+                info!(
+                    "Trickle: '{} - {}' for {} waits ({}); back in the queue",
+                    job.artist, job.title, job.owner, later.detail
+                );
                 self.queue
                     .put_back(&job.owner, &job.key, &later.detail, later.turn_back);
                 *self.current.lock() = None;

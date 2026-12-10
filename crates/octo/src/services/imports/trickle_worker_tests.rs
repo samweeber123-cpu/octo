@@ -835,6 +835,33 @@ async fn a_job_put_back_for_a_check_is_queued_again_and_says_why() {
 }
 
 #[tokio::test]
+async fn a_song_its_chain_sends_back_after_it_began_waits_for_its_next_turn() {
+    // The heart chain answers "check later" (MusicBrainz, Deezer or a clip it could not read) only
+    // after the attempt began: the song must not be left at downloading with nothing running it.
+    let rig = rig();
+    rig.worker.configure(|seams| {
+        seams.start = Arc::new(|_| {
+            Box::pin(async {
+                Err(TrickleCheckLater {
+                    detail: WAITING_FOR_ANSWER.to_string(),
+                    turn_back: true,
+                }
+                .into())
+            })
+        });
+    });
+    rig.add(&["a"]);
+    assert!(rig.tick().await);
+    let job = rig.queue.get("alice", "a").expect("a");
+    assert_eq!(job.state, import_track_states::QUEUED);
+    assert_eq!(job.detail.as_deref(), Some(WAITING_FOR_ANSWER));
+    assert_eq!(job.attempts, 0, "a wait is not an attempt");
+    assert!(!rig.tick().await, "its turn stays used");
+    rig.advance(TimeDelta::minutes(5));
+    assert!(rig.tick().await, "it goes again on its next turn");
+}
+
+#[tokio::test]
 async fn three_turns_while_the_music_database_is_busy_fetch_nothing() {
     let rig = rig();
     rig.worker.configure(|seams| {
