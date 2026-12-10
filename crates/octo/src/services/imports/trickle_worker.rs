@@ -285,6 +285,11 @@ impl TrickleWorker {
     pub const TICK_EVERY: Duration = Duration::from_secs(5);
     /// A hand-off nobody reports on is given up after this long.
     pub const GIVE_UP_AFTER: TimeDelta = TimeDelta::hours(12);
+        /// A song whose download row is still at "Asked for" (state `Queued`, its first log line): a
+    /// healthy one is picked up within seconds (the log shows "Queued star acquisition" and the
+    /// first Soulseek search under a millisecond apart), so a row still there after this long was
+    /// dropped on the way to the worker.
+    pub const NEVER_STARTED_AFTER: TimeDelta = TimeDelta::minutes(2);
     pub const MAX_ATTEMPTS: i32 = 3;
 
     /// With the given seams, as the tests build it.
@@ -826,7 +831,36 @@ impl TrickleWorker {
                     });
                 }
             }
-            Some(_) => {
+                        Some(state) => {
+                // A row that never moved off Queued was dropped on its way to the download
+                // worker: nothing is going to start it, and waiting twelve hours changes nothing.
+                // It is tried again as a fresh turn, and counted, so it cannot loop for ever.
+                let never_started = state == AcquisitionState::Queued
+                    && row.as_ref().is_some_and(|r| {
+                        r.ahead.unwrap_or(0) == 0 && self.now() - r.updated_at > Self::NEVER_STARTED_AFTER
+                    });
+                if never_started {
+                    if job.attempts >= Self::MAX_ATTEMPTS {
+                        self.finish(
+                            &job,
+                            import_track_states::NOT_FOUND,
+                            Some("The download never started after three tries."),
+                            None,
+                        );
+                    } else {
+                        warn!(
+                            "Trickle: '{} - {}' never left the queue for {} minutes; starting it again",
+                            job.artist,
+                            job.title,
+                            Self::NEVER_STARTED_AFTER.num_minutes()
+                        );
+                        self.queue.update(owner, track_key, |j| {
+                            j.state = import_track_states::QUEUED.to_string();
+                            j.detail = Some("It never started; trying again".to_string());
+                        });
+                    }
+                    return;
+                }
                 if age > Self::GIVE_UP_AFTER {
                     self.finish(
                         &job,
